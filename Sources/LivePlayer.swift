@@ -1,6 +1,7 @@
 import SwiftUI
 import AVFoundation
 import VideoToolbox
+import PhotosUI
 import UniformTypeIdentifiers
 
 final class VideoSurface: UIView {
@@ -34,6 +35,14 @@ struct Surface: UIViewRepresentable {
     @Published var live = true
     @Published var info = ""
     var rate: Float = 1
+    @Published var audios: [String] = []
+    @Published var audio = 0
+    private var group: AVMediaSelectionGroup?
+    private var subtitleGroup: AVMediaSelectionGroup?
+    @Published var subtitles: [String] = []
+    @Published var subtitle = -1
+    @Published var line = ""
+    private var tracks: [AVAssetTrack] = []
     var dragging = false
     private var output: AVPlayerItemVideoOutput?
     private var link: CADisplayLink?
@@ -84,6 +93,28 @@ struct Surface: UIViewRepresentable {
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             try? AVAudioSession.sharedInstance().setActive(true)
             player.replaceCurrentItem(with: item)
+            tracks = try await asset.loadTracks(withMediaType: .audio)
+            group = try await asset.loadMediaSelectionGroup(for: .audible)
+            if let group, group.options.count > 1 {
+                audios = group.options.map { $0.displayName }
+            } else {
+                group = nil
+                var names: [String] = []
+                for (index, sound) in tracks.enumerated() {
+                    let code = try await sound.load(.languageCode)
+                    let name = code.flatMap { Locale.current.localizedString(forLanguageCode: $0) }
+                    names.append("Track \(index + 1)" + (name.map { ": " + $0 } ?? ""))
+                }
+                audios = names
+            }
+            chooseAudio(0)
+            let words = AVPlayerItemLegibleOutput()
+            words.suppressesPlayerRendering = true
+            words.setDelegate(self, queue: .main)
+            item.add(words)
+            subtitleGroup = try await asset.loadMediaSelectionGroup(for: .legible)
+            subtitles = subtitleGroup?.options.map { $0.displayName } ?? []
+            chooseSubtitle(-1)
             link = CADisplayLink(target: self, selector: #selector(tick))
             link?.add(to: .main, forMode: .common)
             toggle()
@@ -95,6 +126,29 @@ struct Surface: UIViewRepresentable {
         player.pause(); player.replaceCurrentItem(with: nil)
         processor?.endSession(); processor = nil
         pool = nil; previous = nil; output = nil; playing = false; info = ""
+    }
+
+    func chooseAudio(_ index: Int) {
+        guard let item = player.currentItem, audios.indices.contains(index) else { return }
+        audio = index
+        if let group {
+            item.select(group.options[index], in: group)
+        } else {
+            let mix = AVMutableAudioMix()
+            mix.inputParameters = tracks.enumerated().map { position, track in
+                let parameters = AVMutableAudioMixInputParameters(track: track)
+                parameters.setVolume(position == index ? 1 : 0, at: .zero)
+                return parameters
+            }
+            item.audioMix = mix
+        }
+    }
+
+    // -1 matlab subtitle band
+    func chooseSubtitle(_ index: Int) {
+        subtitle = index; line = ""
+        guard let item = player.currentItem, let subtitleGroup else { return }
+        item.select(subtitles.indices.contains(index) ? subtitleGroup.options[index] : nil, in: subtitleGroup)
     }
 
     func toggle() {
@@ -178,54 +232,60 @@ struct Surface: UIViewRepresentable {
     }
 }
 
+extension LiveEngine: AVPlayerItemLegibleOutputPushDelegate {
+    nonisolated func legibleOutput(_ output: AVPlayerItemLegibleOutput, didOutputAttributedStrings strings: [NSAttributedString],
+                                   nativeSampleBuffers: [Any], forItemTime itemTime: CMTime) {
+        let text = strings.map { $0.string }.joined(separator: "\n")
+        MainActor.assumeIsolated { line = subtitle < 0 ? "" : text }
+    }
+}
+
 struct LiveView: View {
     @StateObject private var engine = LiveEngine()
     @Environment(\.scenePhase) private var phase
     @State private var picking = false
     @State private var fill = false
+    @State private var controls = true
+    @State private var wide = false
+    @State private var touched = 0
+    @State private var photo: PhotosPickerItem?
 
     var body: some View {
-        VStack(spacing: 14) {
-            HStack {
-                Button { picking = true } label: { Label("Open", systemImage: "folder") }
-                Spacer()
-                Toggle("Live 60", isOn: $engine.live).fixedSize()
+        ZStack {
+            Color.black.ignoresSafeArea()
+            Surface(view: engine.surface).ignoresSafeArea()
+            HStack(spacing: 0) {
+                zone(-10)
+                zone(10)
             }
-            Surface(view: engine.surface).onTapGesture { engine.toggle() }
-            Text(engine.info).font(.caption).foregroundStyle(.secondary)
-            Slider(value: Binding(get: { engine.time }, set: { engine.time = $0 }), in: 0...max(engine.length, 0.1)) { editing in
-                engine.dragging = editing
-                if !editing { engine.seek(engine.time) }
-            }
-            HStack {
-                Text(clock(engine.time)); Spacer(); Text(clock(engine.length))
-            }.font(.caption.monospacedDigit())
-            HStack {
-                Menu {
-                    ForEach([0.5, 1.0, 1.5, 2.0], id: \.self) { value in
-                        Button("\(value, specifier: "%g")x") { engine.setRate(Float(value)) }
-                    }
-                } label: { Image(systemName: "speedometer") }
+            VStack {
                 Spacer()
-                Button { engine.seek(engine.time - 10) } label: { Image(systemName: "gobackward.10") }
-                Spacer()
-                Button { engine.toggle() } label: {
-                    Image(systemName: engine.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 56))
-                }
-                Spacer()
-                Button { engine.seek(engine.time + 10) } label: { Image(systemName: "goforward.10") }
-                Spacer()
-                Button {
-                    fill.toggle()
-                    engine.surface.video.videoGravity = fill ? .resizeAspectFill : .resizeAspect
-                } label: { Image(systemName: "aspectratio") }
-            }.font(.title2)
+                Text(engine.line).font(.headline).multilineTextAlignment(.center)
+                    .foregroundStyle(.white).shadow(color: .black, radius: 3)
+                    .padding(.horizontal).padding(.bottom, controls ? 170 : 30)
+            }.allowsHitTesting(false)
+            if controls || !engine.playing { panel }
         }
-        .padding()
-        .background(Color.black.ignoresSafeArea())
         .environment(\.colorScheme, .dark)
         .tint(.orange)
+        .toolbar(controls || !engine.playing ? .visible : .hidden, for: .tabBar)
+        .statusBarHidden(!controls && engine.playing)
+        // 4 second baad controls chhup jate hain
+        .task(id: "\(touched) \(engine.playing) \(controls)") {
+            guard controls, engine.playing else { return }
+            try? await Task.sleep(for: .seconds(4))
+            if !Task.isCancelled && !engine.dragging { controls = false }
+        }
         .onChange(of: phase) { if phase == .background { engine.pauseForBackground() } }
+        .onDisappear { if wide { rotate() }; UIApplication.shared.isIdleTimerDisabled = false }
+        .onChange(of: engine.playing) { UIApplication.shared.isIdleTimerDisabled = engine.playing }
+        .onChange(of: photo) {
+            Task {
+                do {
+                    if let url = try await photo?.loadTransferable(type: Movie.self)?.url { await engine.open(url) }
+                } catch { engine.info = error.localizedDescription }
+            }
+        }
         .fileImporter(isPresented: $picking, allowedContentTypes: [.movie]) { result in
             guard case .success(let url) = result else { return }
             let access = url.startAccessingSecurityScopedResource()
@@ -237,6 +297,84 @@ struct LiveView: View {
             } catch { engine.info = error.localizedDescription }
             if access { url.stopAccessingSecurityScopedResource() }
         }
+    }
+
+    var panel: some View {
+        VStack(spacing: 12) {
+            HStack(spacing: 20) {
+                Button { picking = true } label: { Image(systemName: "folder") }
+                PhotosPicker(selection: $photo, matching: .videos) { Image(systemName: "photo.on.rectangle") }
+                Spacer()
+                Toggle("Live 60", isOn: $engine.live).fixedSize()
+                Menu {
+                    if engine.audios.isEmpty { Text("No audio track") }
+                    ForEach(Array(engine.audios.enumerated()), id: \.offset) { index, name in
+                        Button { engine.chooseAudio(index); touched += 1 } label: {
+                            if index == engine.audio { Label(name, systemImage: "checkmark") } else { Text(name) }
+                        }
+                    }
+                } label: { Image(systemName: "waveform") }
+                Menu {
+                    if engine.subtitles.isEmpty { Text("No subtitles in this file") }
+                    Button("Off") { engine.chooseSubtitle(-1); touched += 1 }
+                    ForEach(Array(engine.subtitles.enumerated()), id: \.offset) { index, name in
+                        Button { engine.chooseSubtitle(index); touched += 1 } label: {
+                            if index == engine.subtitle { Label(name, systemImage: "checkmark") } else { Text(name) }
+                        }
+                    }
+                } label: { Image(systemName: "captions.bubble") }
+                Button { rotate() } label: { Image(systemName: "rotate.right") }
+            }.font(.title3).padding(12).background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+            Spacer()
+            VStack(spacing: 8) {
+                Text(engine.info).font(.caption).foregroundStyle(.secondary)
+                Slider(value: Binding(get: { engine.time }, set: { engine.time = $0 }), in: 0...max(engine.length, 0.1)) { editing in
+                    engine.dragging = editing
+                    if !editing { engine.seek(engine.time); touched += 1 }
+                }
+                HStack {
+                    Text(clock(engine.time)); Spacer(); Text(clock(engine.length))
+                }.font(.caption.monospacedDigit())
+                HStack {
+                    Menu {
+                        ForEach([0.5, 1.0, 1.5, 2.0], id: \.self) { value in
+                            Button("\(value, specifier: "%g")x") { engine.setRate(Float(value)) }
+                        }
+                    } label: { Image(systemName: "speedometer") }
+                    Spacer()
+                    Button { engine.seek(engine.time - 10); touched += 1 } label: { Image(systemName: "gobackward.10") }
+                    Spacer()
+                    Button { engine.toggle() } label: {
+                        Image(systemName: engine.playing ? "pause.circle.fill" : "play.circle.fill").font(.system(size: 56))
+                    }
+                    Spacer()
+                    Button { engine.seek(engine.time + 10); touched += 1 } label: { Image(systemName: "goforward.10") }
+                    Spacer()
+                    Button {
+                        fill.toggle(); touched += 1
+                        engine.surface.video.videoGravity = fill ? .resizeAspectFill : .resizeAspect
+                    } label: { Image(systemName: "aspectratio") }
+                }.font(.title2)
+            }.padding(12).background(.black.opacity(0.5), in: RoundedRectangle(cornerRadius: 14))
+        }.padding()
+    }
+
+    // Double tap: 10s skip, dabaye rakhein: 2x
+    func zone(_ skip: Double) -> some View {
+        Color.clear.contentShape(Rectangle())
+            .onTapGesture(count: 2) { engine.seek(engine.time + skip) }
+            .onTapGesture { controls.toggle(); touched += 1 }
+            .onLongPressGesture(minimumDuration: 0.5, perform: {
+                if engine.playing { engine.player.rate = 2 }
+            }, onPressingChanged: { pressing in
+                if !pressing && engine.playing { engine.player.rate = engine.rate }
+            })
+    }
+
+    func rotate() {
+        guard let scene = UIApplication.shared.connectedScenes.first as? UIWindowScene else { return }
+        wide.toggle(); touched += 1
+        scene.requestGeometryUpdate(.iOS(interfaceOrientations: wide ? .landscapeRight : .portrait))
     }
 
     func clock(_ seconds: Double) -> String {
