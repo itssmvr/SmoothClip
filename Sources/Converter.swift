@@ -7,7 +7,8 @@ struct Failure: LocalizedError {
 }
 
 enum Converter {
-    static func run(_ url: URL, fps: Int, slow: Int, progress: @escaping (Double) -> Void) async throws -> URL {
+    static func run(_ url: URL, fps: Int, slow: Int, trim: ClosedRange<Double>,
+                    progress: @escaping (Double) -> Void, hot: @escaping (Bool) -> Void) async throws -> URL {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure("Video nahi mila") }
         let (size, transform, range) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
@@ -23,7 +24,11 @@ enum Converter {
             ?? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         attributes[key] = format
 
+        let clip = CMTimeRange(
+            start: range.start + CMTime(seconds: trim.lowerBound, preferredTimescale: 600),
+            end: range.start + CMTime(seconds: trim.upperBound, preferredTimescale: 600)).intersection(range)
         let reader = try AVAssetReader(asset: asset)
+        reader.timeRange = clip
         let source = AVAssetReaderTrackOutput(track: track, outputSettings: attributes)
         reader.add(source)
 
@@ -42,6 +47,10 @@ enum Converter {
 
         guard reader.startReading(), writer.startWriting() else { throw writer.error ?? reader.error ?? Failure("Start nahi hua") }
         writer.startSession(atSourceTime: .zero)
+        var finished = false
+        defer {
+            if !finished { writer.cancelWriting(); reader.cancelReading(); try? FileManager.default.removeItem(at: silent) }
+        }
 
         let processor = VTFrameProcessor()
         try processor.startSession(configuration: config)
@@ -49,7 +58,7 @@ enum Converter {
 
         var index = 0
         let step = 1.0 / Double(fps * slow)
-        let start = range.start.seconds, duration = range.duration.seconds
+        let start = clip.start.seconds, duration = clip.duration.seconds
 
         func write(_ buffer: CVPixelBuffer) async throws {
             while !input.isReadyForMoreMediaData {
@@ -63,6 +72,16 @@ enum Converter {
 
         var current = source.copyNextSampleBuffer()
         while let a = current, let first = CMSampleBufferGetImageBuffer(a) {
+            try Task.checkCancellation()
+            // Phone zyada garam ho to thanda hone tak ruko
+            var paused = false
+            while [.serious, .critical].contains(ProcessInfo.processInfo.thermalState) {
+                if !paused { paused = true; hot(true) }
+                try await Task.sleep(for: .seconds(2))
+            }
+            if paused { hot(false) }
+            // Halki garmi par thoda dheere chalo
+            if ProcessInfo.processInfo.thermalState == .fair { try await Task.sleep(for: .milliseconds(15)) }
             let next = source.copyNextSampleBuffer()
             let ta = a.presentationTimeStamp.seconds
             let tb = next?.presentationTimeStamp.seconds ?? (start + duration)
@@ -94,13 +113,14 @@ enum Converter {
                 try await processor.process(parameters: parameters)
                 for frame in frames { try await write(frame.buffer) }
             }
-            progress(min((tb - start) / duration, 1))
+            progress(max(0, min((tb - start) / duration, 1)))
             current = next
         }
         if reader.status == .failed { throw reader.error ?? Failure("Read fail") }
         input.markAsFinished()
         await writer.finishWriting()
         if writer.status != .completed { throw writer.error ?? Failure("Save fail") }
+        finished = true
 
         // Normal speed par original audio jodein; slow motion bina awaaz ke
         guard slow == 1, let audio = try await asset.loadTracks(withMediaType: .audio).first else { return silent }
@@ -114,7 +134,8 @@ enum Converter {
         try mv.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: v, at: .zero)
         mv.preferredTransform = transform
         let audioRange = try await audio.load(.timeRange)
-        try ma.insertTimeRange(CMTimeRange(start: audioRange.start, duration: min(length, audioRange.duration)), of: audio, at: .zero)
+        let part = audioRange.intersection(clip)
+        try ma.insertTimeRange(CMTimeRange(start: part.start, duration: min(length, part.duration)), of: audio, at: .zero)
         let final = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
         guard let export = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetPassthrough) else { return silent }
         try await export.export(to: final, as: .mov)
