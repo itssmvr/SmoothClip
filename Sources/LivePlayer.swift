@@ -50,6 +50,8 @@ struct Surface: UIViewRepresentable {
     private var pool: CVPixelBufferPool?
     private var previous: (buffer: CVPixelBuffer, time: CMTime)?
     private var busy = false
+    private var took = 0.0
+    private var detail = ""
     private var shown = 0
     private var counted = CACurrentMediaTime()
 
@@ -63,6 +65,7 @@ struct Surface: UIViewRepresentable {
             let scale = min(1, 720 / min(size.width, size.height))
             let width = Int(size.width * scale) / 2 * 2, height = Int(size.height * scale) / 2 * 2
 
+            detail = "\(width)x\(height), source \(Int(try await track.load(.nominalFrameRate).rounded())) fps"
             var attributes: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
             if VTLowLatencyFrameInterpolationConfiguration.isSupported,
                let config = VTLowLatencyFrameInterpolationConfiguration(frameWidth: width, frameHeight: height,
@@ -176,7 +179,7 @@ struct Surface: UIViewRepresentable {
         if playing && time >= length - 0.05 { playing = false }
         let now = CACurrentMediaTime()
         if now - counted >= 1 {
-            if playing && processor != nil { info = "\(Int((Double(shown) / (now - counted)).rounded())) fps on screen" }
+            if playing && processor != nil { info = "\(Int((Double(shown) / (now - counted)).rounded())) fps on screen, \(detail), AI \(Int(took * 1000)) ms" }
             shown = 0; counted = now
         }
         let at = output.itemTime(forHostTime: now)
@@ -186,7 +189,8 @@ struct Surface: UIViewRepresentable {
         let last = previous
         previous = (buffer, stamp)
         let cool = ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
-        guard live, cool, !busy, playing, let processor, let pool, let last else { show(buffer); return }
+        if busy { return }
+        guard live, cool, playing, let processor, let pool, let last else { show(buffer); return }
         let gap = stamp.seconds - last.time.seconds
         guard gap > 0.02, gap < 0.1 else { show(buffer); return }
         var middle: CVPixelBuffer?
@@ -201,10 +205,13 @@ struct Surface: UIViewRepresentable {
         else { show(buffer); return }
         busy = true
         Task {
+            let started = CACurrentMediaTime()
             do {
                 try await processor.process(parameters: parameters)
+                took = CACurrentMediaTime() - started
                 show(middle)
-                try await Task.sleep(for: .seconds(gap / Double(rate) / 2))
+                // AI me laga time wait se ghata do
+                try await Task.sleep(for: .seconds(max(0.004, gap / Double(rate) / 2 - took / 2)))
             } catch { info = "Smoothing failed: \(error.localizedDescription)" }
             show(buffer)
             busy = false
