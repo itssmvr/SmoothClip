@@ -9,6 +9,7 @@ import UniformTypeIdentifiers
         WindowGroup {
             TabView {
                 ContentView().tabItem { Label("Home", systemImage: "house.fill") }
+                LiveView().tabItem { Label("Player", systemImage: "play.rectangle.fill") }
                 SettingsView().tabItem { Label("Settings", systemImage: "gearshape.fill") }
             }.tint(.indigo)
         }
