@@ -7,15 +7,18 @@ struct Failure: LocalizedError {
 }
 
 enum Converter {
-    static func run(_ url: URL, fps: Int, slow: Int, trim: ClosedRange<Double>,
+    static func run(_ url: URL, fps: Int, slow: Int, maxSide: Int, high: Bool, cool: Bool, trim: ClosedRange<Double>,
                     progress: @escaping (Double) -> Void, hot: @escaping (Bool) -> Void) async throws -> URL {
         let asset = AVURLAsset(url: url)
         guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure("No video found") }
         let (size, transform, range) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
-        let width = Int(size.width), height = Int(size.height)
+        let scale = min(1, Double(maxSide) / Double(min(size.width, size.height)))
+        let width = Int(size.width * scale) / 2 * 2, height = Int(size.height * scale) / 2 * 2
+        var turned = transform
+        turned.tx *= scale; turned.ty *= scale
 
         guard let config = VTFrameRateConversionConfiguration(frameWidth: width, frameHeight: height,
-            usePrecomputedFlow: false, qualityPrioritization: .normal, revision: .revision1)
+            usePrecomputedFlow: false, qualityPrioritization: high ? .quality : .normal, revision: .revision1)
         else { throw Failure("This resolution is not supported. Try a 1080p video.") }
 
         var attributes = config.sourcePixelBufferAttributes as [String: Any]
@@ -23,6 +26,8 @@ enum Converter {
         let format = (attributes[key] as? [OSType])?.first ?? (attributes[key] as? OSType)
             ?? kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
         attributes[key] = format
+        attributes[kCVPixelBufferWidthKey as String] = width
+        attributes[kCVPixelBufferHeightKey as String] = height
 
         let clip = CMTimeRange(
             start: range.start + CMTime(seconds: trim.lowerBound, preferredTimescale: 600),
@@ -37,8 +42,8 @@ enum Converter {
         let input = AVAssetWriterInput(mediaType: .video, outputSettings: [
             AVVideoCodecKey: AVVideoCodecType.hevc,
             AVVideoWidthKey: width, AVVideoHeightKey: height,
-            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: width * height * fps / 8]])
-        input.transform = transform
+            AVVideoCompressionPropertiesKey: [AVVideoAverageBitRateKey: width * height * fps / (high ? 5 : 8)]])
+        input.transform = turned
         input.expectsMediaDataInRealTime = false
         var outputAttributes = config.destinationPixelBufferAttributes as [String: Any]
         outputAttributes[key] = format
@@ -82,6 +87,7 @@ enum Converter {
             if paused { hot(false) }
             // Halki garmi par thoda dheere chalo
             if ProcessInfo.processInfo.thermalState == .fair { try await Task.sleep(for: .milliseconds(15)) }
+            if cool { try await Task.sleep(for: .milliseconds(40)) }
             let next = source.copyNextSampleBuffer()
             let ta = a.presentationTimeStamp.seconds
             let tb = next?.presentationTimeStamp.seconds ?? (start + duration)
@@ -132,7 +138,7 @@ enum Converter {
         else { return silent }
         let length = try await video.load(.duration)
         try mv.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: v, at: .zero)
-        mv.preferredTransform = transform
+        mv.preferredTransform = turned
         let audioRange = try await audio.load(.timeRange)
         let part = audioRange.intersection(clip)
         try ma.insertTimeRange(CMTimeRange(start: part.start, duration: min(length, part.duration)), of: audio, at: .zero)
