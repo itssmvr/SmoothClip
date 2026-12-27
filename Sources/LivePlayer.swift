@@ -167,6 +167,7 @@ struct Surface: UIViewRepresentable {
 
     func seek(_ seconds: Double) {
         previous = nil
+        surface.video.sampleBufferRenderer.flush()
         time = min(max(0, seconds), length)
         player.seek(to: CMTime(seconds: time, preferredTimescale: 600), toleranceBefore: .zero, toleranceAfter: .zero)
     }
@@ -184,15 +185,15 @@ struct Surface: UIViewRepresentable {
         }
         let at = output.itemTime(forHostTime: now)
         var stamp = CMTime.zero
+        let due = CACurrentMediaTime() + 0.07
         guard output.hasNewPixelBuffer(forItemTime: at),
               let buffer = output.copyPixelBuffer(forItemTime: at, itemTimeForDisplay: &stamp) else { return }
         let last = previous
         previous = (buffer, stamp)
         let cool = ![.serious, .critical].contains(ProcessInfo.processInfo.thermalState)
-        if busy { return }
-        guard live, cool, playing, let processor, let pool, let last else { show(buffer); return }
+        guard live, cool, playing, !busy, let processor, let pool, let last else { show(buffer, at: due); return }
         let gap = stamp.seconds - last.time.seconds
-        guard gap > 0.02, gap < 0.1 else { show(buffer); return }
+        guard gap > 0.02, gap < 0.1 else { show(buffer, at: due); return }
         var middle: CVPixelBuffer?
         CVPixelBufferPoolCreatePixelBuffer(nil, pool, &middle)
         let half = CMTime(seconds: last.time.seconds + gap / 2, preferredTimescale: 600000)
@@ -202,36 +203,29 @@ struct Surface: UIViewRepresentable {
               let target = VTFrameProcessorFrame(buffer: middle, presentationTimeStamp: half),
               let parameters = VTLowLatencyFrameInterpolationParameters(sourceFrame: current, previousFrame: before,
                   interpolationPhase: [0.5], destinationFrames: [target])
-        else { show(buffer); return }
+        else { show(buffer, at: due); return }
         busy = true
         Task {
             let started = CACurrentMediaTime()
             do {
                 try await processor.process(parameters: parameters)
                 took = CACurrentMediaTime() - started
-                show(middle)
-                // AI me laga time wait se ghata do
-                try await Task.sleep(for: .seconds(max(0.004, gap / Double(rate) / 2 - took / 2)))
+                show(middle, at: due)
             } catch { info = "Smoothing failed: \(error.localizedDescription)" }
-            show(buffer)
+            show(buffer, at: due + gap / Double(rate) / 2)
             busy = false
         }
     }
 
-    private func show(_ buffer: CVPixelBuffer) {
+    private func show(_ buffer: CVPixelBuffer, at when: Double) {
         var format: CMVideoFormatDescription?
         CMVideoFormatDescriptionCreateForImageBuffer(allocator: nil, imageBuffer: buffer, formatDescriptionOut: &format)
         guard let format else { return }
-        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: .zero, decodeTimeStamp: .invalid)
+        var timing = CMSampleTimingInfo(duration: .invalid, presentationTimeStamp: CMTime(seconds: when, preferredTimescale: 1_000_000_000), decodeTimeStamp: .invalid)
         var sample: CMSampleBuffer?
         CMSampleBufferCreateReadyWithImageBuffer(allocator: nil, imageBuffer: buffer, formatDescription: format,
                                                  sampleTiming: &timing, sampleBufferOut: &sample)
         guard let sample else { return }
-        if let list = CMSampleBufferGetSampleAttachmentsArray(sample, createIfNecessary: true) {
-            let first = unsafeBitCast(CFArrayGetValueAtIndex(list, 0), to: CFMutableDictionary.self)
-            CFDictionarySetValue(first, Unmanaged.passUnretained(kCMSampleAttachmentKey_DisplayImmediately).toOpaque(),
-                                 Unmanaged.passUnretained(kCFBooleanTrue).toOpaque())
-        }
         let renderer = surface.video.sampleBufferRenderer
         if renderer.status == .failed { renderer.flush() }
         renderer.enqueue(sample)
