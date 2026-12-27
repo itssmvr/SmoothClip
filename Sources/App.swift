@@ -229,7 +229,7 @@ struct ContentView: View {
         let side = maxSide, best = high, breaks = cool
         task = Task {
             do {
-                let result = try await Converter.run(input, fps: rate, slow: speed, maxSide: side, high: best, cool: breaks, trim: start...end,
+                let result = try await Resumable.run(input, fps: rate, slow: speed, maxSide: side, high: best, cool: breaks, trim: start...end,
                     progress: { value in Task { @MainActor in progress = value } },
                     hot: { value in Task { @MainActor in hot = value } })
                 usedFrom = start; usedSlow = speed

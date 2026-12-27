@@ -128,24 +128,6 @@ enum Converter {
         if writer.status != .completed { throw writer.error ?? Failure("Save failed") }
         finished = true
 
-        // Normal speed par original audio jodein; slow motion bina awaaz ke
-        guard slow == 1, let audio = try await asset.loadTracks(withMediaType: .audio).first else { return silent }
-        let mix = AVMutableComposition()
-        let video = AVURLAsset(url: silent)
-        guard let v = try await video.loadTracks(withMediaType: .video).first,
-              let mv = mix.addMutableTrack(withMediaType: .video, preferredTrackID: kCMPersistentTrackID_Invalid),
-              let ma = mix.addMutableTrack(withMediaType: .audio, preferredTrackID: kCMPersistentTrackID_Invalid)
-        else { return silent }
-        let length = try await video.load(.duration)
-        try mv.insertTimeRange(CMTimeRange(start: .zero, duration: length), of: v, at: .zero)
-        mv.preferredTransform = turned
-        let audioRange = try await audio.load(.timeRange)
-        let part = audioRange.intersection(clip)
-        try ma.insertTimeRange(CMTimeRange(start: part.start, duration: min(length, part.duration)), of: audio, at: .zero)
-        let final = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
-        guard let export = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetPassthrough) else { return silent }
-        try await export.export(to: final, as: .mov)
-        try? FileManager.default.removeItem(at: silent)
-        return final
+        return silent
     }
 }
