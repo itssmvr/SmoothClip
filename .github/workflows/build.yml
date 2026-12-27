@@ -1,12 +1,3 @@
-GitHub ka web upload drag kiye gaye folder ke andar `.` wali hidden cheezein aksar chhod deta hai, aur koi error bhi nahi dikhata. Isliye drop karne ke baad bhi `build.yml` list mein nahi aayi. Aapki galti nahi hai, aur aapki file bhi sahi hai.
-
-Bas [is link](https://github.com/itssmvr/SmoothClip/new/main) se file bana do:
-
-1. Naam: `.github/workflows/build.yml`
-2. Neeche wala code paste karo
-3. **Commit changes**
-
-```yaml
 name: Build IPA
 on: [push, workflow_dispatch]
 jobs:
@@ -19,4 +10,3 @@ jobs:
       - run: mkdir Payload && cp -R build/Build/Products/Release-iphoneos/SmoothClip.app Payload/ && zip -qr SmoothClip.ipa Payload
       - uses: actions/upload-artifact@v4
         with: {name: SmoothClip, path: SmoothClip.ipa}
-```
