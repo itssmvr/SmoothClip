@@ -43,7 +43,7 @@ struct ContentView: View {
             VStack(spacing: 16) {
                 Text("SmoothClip").font(.largeTitle.bold())
                 PhotosPicker(selection: $item, matching: .videos) {
-                    Label("Video chunein", systemImage: "film").frame(maxWidth: .infinity)
+                    Label("Choose Video", systemImage: "film").frame(maxWidth: .infinity)
                 }.buttonStyle(.borderedProminent).disabled(busy)
 
                 if input != nil {
@@ -55,7 +55,7 @@ struct ContentView: View {
                         }.pickerStyle(.segmented)
                     }
                     card {
-                        Text(String(format: "Trim: %.1fs se %.1fs", from, to))
+                        Text(String(format: "Trim: %.1fs to %.1fs", from, to))
                         Slider(value: $from, in: 0...max(length, 0.1))
                         Slider(value: $to, in: 0...max(length, 0.1))
                         Picker("FPS", selection: $fps) {
@@ -74,10 +74,10 @@ struct ContentView: View {
                         }
                     } else {
                         Button { convert() } label: {
-                            Label("Smooth banayein", systemImage: "sparkles").frame(maxWidth: .infinity)
+                            Label("Make Smooth", systemImage: "sparkles").frame(maxWidth: .infinity)
                         }.buttonStyle(.borderedProminent).disabled(to - from < 0.2)
                         if output != nil {
-                            Button("Photos me save karein") { save() }.buttonStyle(.bordered)
+                            Button("Save to Photos") { save() }.buttonStyle(.bordered)
                         }
                     }
                 }
@@ -98,11 +98,11 @@ struct ContentView: View {
     }
 
     var status: String {
-        if hot { return "Phone garam hai, thanda hone ka wait..." }
+        if hot { return "Phone is hot, waiting to cool down..." }
         let percent = "\(Int(progress * 100))%"
         guard progress > 0.03 else { return percent }
         let left = Int(Date().timeIntervalSince(began) / progress * (1 - progress))
-        return "\(percent), lagbhag \(left / 60)m \(left % 60)s baaki"
+        return "\(percent), about \(left / 60)m \(left % 60)s left"
     }
 
     func clean(_ url: URL?) { if let url { try? FileManager.default.removeItem(at: url) } }
@@ -145,9 +145,9 @@ struct ContentView: View {
                     progress: { value in Task { @MainActor in progress = value } },
                     hot: { value in Task { @MainActor in hot = value } })
                 usedFrom = start; usedSlow = speed
-                output = result; smooth = true; message = "Ho gaya!"
+                output = result; smooth = true; message = "Done!"
             } catch {
-                message = Task.isCancelled ? "Cancel kar diya" : "Error: \(error.localizedDescription)"
+                message = Task.isCancelled ? "Cancelled" : "Error: \(error.localizedDescription)"
             }
             task = nil
             UIApplication.shared.isIdleTimerDisabled = false
@@ -159,7 +159,7 @@ struct ContentView: View {
         PHPhotoLibrary.shared().performChanges {
             _ = PHAssetChangeRequest.creationRequestForAssetFromVideo(atFileURL: output)
         } completionHandler: { ok, error in
-            Task { @MainActor in message = ok ? "Save ho gaya" : (error?.localizedDescription ?? "Save nahi hua") }
+            Task { @MainActor in message = ok ? "Saved" : (error?.localizedDescription ?? "Could not save") }
         }
     }
 }

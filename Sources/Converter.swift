@@ -10,13 +10,13 @@ enum Converter {
     static func run(_ url: URL, fps: Int, slow: Int, trim: ClosedRange<Double>,
                     progress: @escaping (Double) -> Void, hot: @escaping (Bool) -> Void) async throws -> URL {
         let asset = AVURLAsset(url: url)
-        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure("Video nahi mila") }
+        guard let track = try await asset.loadTracks(withMediaType: .video).first else { throw Failure("No video found") }
         let (size, transform, range) = try await track.load(.naturalSize, .preferredTransform, .timeRange)
         let width = Int(size.width), height = Int(size.height)
 
         guard let config = VTFrameRateConversionConfiguration(frameWidth: width, frameHeight: height,
             usePrecomputedFlow: false, qualityPrioritization: .normal, revision: .revision1)
-        else { throw Failure("Ye resolution supported nahi hai, 1080p video try karein") }
+        else { throw Failure("This resolution is not supported. Try a 1080p video.") }
 
         var attributes = config.sourcePixelBufferAttributes as [String: Any]
         let key = kCVPixelBufferPixelFormatTypeKey as String
@@ -45,7 +45,7 @@ enum Converter {
         let adaptor = AVAssetWriterInputPixelBufferAdaptor(assetWriterInput: input, sourcePixelBufferAttributes: outputAttributes)
         writer.add(input)
 
-        guard reader.startReading(), writer.startWriting() else { throw writer.error ?? reader.error ?? Failure("Start nahi hua") }
+        guard reader.startReading(), writer.startWriting() else { throw writer.error ?? reader.error ?? Failure("Could not start") }
         writer.startSession(atSourceTime: .zero)
         var finished = false
         defer {
@@ -62,11 +62,11 @@ enum Converter {
 
         func write(_ buffer: CVPixelBuffer) async throws {
             while !input.isReadyForMoreMediaData {
-                if writer.status == .failed { throw writer.error ?? Failure("Write fail") }
+                if writer.status == .failed { throw writer.error ?? Failure("Write failed") }
                 try await Task.sleep(for: .milliseconds(5))
             }
             guard adaptor.append(buffer, withPresentationTime: CMTime(value: CMTimeValue(index), timescale: CMTimeScale(fps)))
-            else { throw writer.error ?? Failure("Write fail") }
+            else { throw writer.error ?? Failure("Write failed") }
             index += 1
         }
 
@@ -96,7 +96,7 @@ enum Converter {
                     if let pool = adaptor.pixelBufferPool { CVPixelBufferPoolCreatePixelBuffer(nil, pool, &buffer) }
                     guard let buffer, let frame = VTFrameProcessorFrame(buffer: buffer,
                         presentationTimeStamp: CMTime(seconds: t, preferredTimescale: 600000))
-                    else { throw Failure("Memory kam hai") }
+                    else { throw Failure("Not enough memory") }
                     phases.append(phase); frames.append(frame)
                 } else {
                     try await write(first)
@@ -109,17 +109,17 @@ enum Converter {
                       let f2 = VTFrameProcessorFrame(buffer: second, presentationTimeStamp: b.presentationTimeStamp),
                       let parameters = VTFrameRateConversionParameters(sourceFrame: f1, nextFrame: f2,
                           opticalFlow: nil, interpolationPhase: phases, submissionMode: .random, destinationFrames: frames)
-                else { throw Failure("Frame process nahi hua") }
+                else { throw Failure("Frame processing failed") }
                 try await processor.process(parameters: parameters)
                 for frame in frames { try await write(frame.buffer) }
             }
             progress(max(0, min((tb - start) / duration, 1)))
             current = next
         }
-        if reader.status == .failed { throw reader.error ?? Failure("Read fail") }
+        if reader.status == .failed { throw reader.error ?? Failure("Read failed") }
         input.markAsFinished()
         await writer.finishWriting()
-        if writer.status != .completed { throw writer.error ?? Failure("Save fail") }
+        if writer.status != .completed { throw writer.error ?? Failure("Save failed") }
         finished = true
 
         // Normal speed par original audio jodein; slow motion bina awaaz ke
