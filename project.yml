@@ -1,11 +1,18 @@
 name: SmoothClip
 options:
   deploymentTarget: {iOS: "26.0"}
+packages:
+  VLCKitSPM:
+    url: https://github.com/tylerjonesio/vlckit-spm
+    from: 3.6.0
 targets:
   SmoothClip:
     type: application
     platform: iOS
     sources: [Sources]
+    dependencies:
+      - package: VLCKitSPM
+        product: VLCKitSPM
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.personal.smoothclip
@@ -15,4 +22,4 @@ targets:
       path: Info.plist
       properties:
         UILaunchScreen: {}
-        NSPhotoLibraryAddUsageDescription: Converted video save karne ke liye
+        NSPhotoLibraryAddUsageDescription: To save your converted videos
