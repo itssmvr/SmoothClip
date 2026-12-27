@@ -59,7 +59,9 @@ struct Surface: UIViewRepresentable {
         close()
         do {
             let asset = AVURLAsset(url: url)
-            guard let track = try await asset.loadTracks(withMediaType: .video).first else { info = "No video found"; return }
+            guard (try? await asset.load(.isPlayable)) == true,
+                  let track = try await asset.loadTracks(withMediaType: .video).first
+            else { info = "This format is not supported. Convert it to MP4 first."; return }
             let (size, turn) = try await track.load(.naturalSize, .preferredTransform)
             length = try await asset.load(.duration).seconds
             let scale = min(1, 720 / min(size.width, size.height))
@@ -69,9 +71,8 @@ struct Surface: UIViewRepresentable {
             var attributes: [String: Any] = [kCVPixelBufferPixelFormatTypeKey as String: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange]
             if VTLowLatencyFrameInterpolationConfiguration.isSupported,
                let config = VTLowLatencyFrameInterpolationConfiguration(frameWidth: width, frameHeight: height,
-                                                                        numberOfInterpolatedFrames: 1) {
-                let engine = VTFrameProcessor()
-                try engine.startSession(configuration: config)
+                                                                        numberOfInterpolatedFrames: 1),
+               let engine = try? Self.start(config) {
                 processor = engine
                 attributes = config.sourcePixelBufferAttributes as [String: Any]
                 var target = config.destinationPixelBufferAttributes as [String: Any]
@@ -96,15 +97,18 @@ struct Surface: UIViewRepresentable {
             try? AVAudioSession.sharedInstance().setCategory(.playback)
             try? AVAudioSession.sharedInstance().setActive(true)
             player.replaceCurrentItem(with: item)
-            tracks = try await asset.loadTracks(withMediaType: .audio)
-            group = try await asset.loadMediaSelectionGroup(for: .audible)
+            link = CADisplayLink(target: self, selector: #selector(tick))
+            link?.add(to: .main, forMode: .common)
+            toggle()
+            tracks = (try? await asset.loadTracks(withMediaType: .audio)) ?? []
+            group = (try? await asset.loadMediaSelectionGroup(for: .audible)) ?? nil
             if let group, group.options.count > 1 {
                 audios = group.options.map { $0.displayName }
             } else {
                 group = nil
                 var names: [String] = []
                 for (index, sound) in tracks.enumerated() {
-                    let code = try await sound.load(.languageCode)
+                    let code = (try? await sound.load(.languageCode)) ?? nil
                     let name = code.flatMap { Locale.current.localizedString(forLanguageCode: $0) }
                     names.append("Track \(index + 1)" + (name.map { ": " + $0 } ?? ""))
                 }
@@ -115,13 +119,16 @@ struct Surface: UIViewRepresentable {
             words.suppressesPlayerRendering = true
             words.setDelegate(self, queue: .main)
             item.add(words)
-            subtitleGroup = try await asset.loadMediaSelectionGroup(for: .legible)
+            subtitleGroup = (try? await asset.loadMediaSelectionGroup(for: .legible)) ?? nil
             subtitles = subtitleGroup?.options.map { $0.displayName } ?? []
             chooseSubtitle(-1)
-            link = CADisplayLink(target: self, selector: #selector(tick))
-            link?.add(to: .main, forMode: .common)
-            toggle()
         } catch { info = error.localizedDescription }
+    }
+
+    private static func start(_ config: VTLowLatencyFrameInterpolationConfiguration) throws -> VTFrameProcessor {
+        let engine = VTFrameProcessor()
+        try engine.startSession(configuration: config)
+        return engine
     }
 
     func close() {
@@ -251,6 +258,7 @@ struct LiveView: View {
     @StateObject private var engine = LiveEngine()
     @Environment(\.scenePhase) private var phase
     @State private var picking = false
+    @State private var mkv = false
     @State private var fill = false
     @State private var controls = true
     @State private var wide = false
@@ -293,7 +301,8 @@ struct LiveView: View {
                 } catch { engine.info = error.localizedDescription }
             }
         }
-        .fileImporter(isPresented: $picking, allowedContentTypes: [.movie]) { result in
+        .fullScreenCover(isPresented: $mkv) { MKVView() }
+        .fileImporter(isPresented: $picking, allowedContentTypes: [.movie, .video, .audiovisualContent]) { result in
             guard case .success(let url) = result else { return }
             let access = url.startAccessingSecurityScopedResource()
             let copy = URL.temporaryDirectory.appending(path: "live." + url.pathExtension)
@@ -310,6 +319,7 @@ struct LiveView: View {
         VStack(spacing: 12) {
             HStack(spacing: 20) {
                 Button { picking = true } label: { Image(systemName: "folder") }
+                Button("MKV") { engine.pauseForBackground(); mkv = true }
                 PhotosPicker(selection: $photo, matching: .videos) { Image(systemName: "photo.on.rectangle") }
                 Spacer()
                 Toggle("Live 60", isOn: $engine.live).fixedSize()
