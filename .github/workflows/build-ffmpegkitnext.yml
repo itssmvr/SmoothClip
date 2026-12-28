@@ -1,0 +1,37 @@
+name: Build FFmpegKitNext for iOS
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/mkv-conversion
+    paths:
+      - ".github/workflows/build-ffmpegkitnext.yml"
+
+jobs:
+  build-ffmpegkitnext:
+    runs-on: macos-26
+    steps:
+      - name: Checkout FFmpegKitNext
+        uses: actions/checkout@v4
+        with:
+          repository: arthenica/ffmpeg-kit-next
+          ref: v9.0.2
+          path: ffmpeg-kit-next
+
+      - name: Install Nix
+        uses: DeterminateSystems/nix-installer-action@main
+
+      - name: Build iOS XCFrameworks and local Swift package
+        working-directory: ffmpeg-kit-next
+        run: |
+          ./nix-ios.sh -p xcode26 -x --spm
+          test -f prebuilt/bundle-apple-xcframework-ios-12.1/Package.swift
+
+      - name: Upload generated package
+        uses: actions/upload-artifact@v4
+        with:
+          name: ffmpegkitnext-ios-xcframeworks
+          path: ffmpeg-kit-next/prebuilt/bundle-apple-xcframework-ios-12.1/
+          if-no-files-found: error
+          retention-days: 14
