@@ -32,8 +32,11 @@ struct SettingsView: View {
 struct Movie: Transferable {
     let url: URL
     static var transferRepresentation: some TransferRepresentation {
-        FileRepresentation(contentType: .movie) { SentTransferredFile($0.url) } importing: { file in
-            let copy = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
+        // Accept generic file items so containers such as MKV are not rejected
+        // by the system transfer layer before the decoder can inspect them.
+        FileRepresentation(contentType: .item) { SentTransferredFile($0.url) } importing: { file in
+            let ext = file.file.pathExtension.isEmpty ? "bin" : file.file.pathExtension
+            let copy = URL.temporaryDirectory.appending(path: UUID().uuidString + "." + ext)
             try FileManager.default.copyItem(at: file.file, to: copy)
             return Movie(url: copy)
         }
@@ -95,7 +98,7 @@ struct ContentView: View {
         .controlSize(.large)
         .onChange(of: item) { load() }
         .onChange(of: smooth) { compare() }
-        .fileImporter(isPresented: $files, allowedContentTypes: [.movie]) { result in
+        .fileImporter(isPresented: $files, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
