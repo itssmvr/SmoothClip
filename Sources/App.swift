@@ -95,7 +95,7 @@ struct ContentView: View {
         .controlSize(.large)
         .onChange(of: item) { load() }
         .onChange(of: smooth) { compare() }
-        .fileImporter(isPresented: $files, allowedContentTypes: [.movie]) { result in
+        .fileImporter(isPresented: $files, allowedContentTypes: [.item]) { result in
             guard case .success(let url) = result else { return }
             let access = url.startAccessingSecurityScopedResource()
             defer { if access { url.stopAccessingSecurityScopedResource() } }
@@ -207,16 +207,27 @@ struct ContentView: View {
         Task {
             clean(input); clean(output); input = nil; output = nil; smooth = false; message = ""
             do {
-                let asset = AVURLAsset(url: url)
-                guard let track = try await asset.loadTracks(withMediaType: .video).first else { return }
+                // MKV ko pehle FFmpegKitNext se MP4 banate hain, taaki preview aur
+                // existing VideoToolbox frame-interpolation pipeline dono use kar saken.
+                let prepared = try await FFmpegMedia.prepareForConversion(url)
+                if prepared != url { clean(url) }
+
+                let asset = AVURLAsset(url: prepared)
+                guard let track = try await asset.loadTracks(withMediaType: .video).first else {
+                    clean(prepared)
+                    throw Failure("No video track found in this file.")
+                }
                 let (natural, turn, rate) = try await track.load(.naturalSize, .preferredTransform, .nominalFrameRate)
                 let shown = natural.applying(turn)
                 size = CGSize(width: abs(shown.width), height: abs(shown.height))
                 sourceFPS = Double(rate)
                 length = try await asset.load(.duration).seconds
-                from = 0; to = length; input = url
-                show(url)
-            } catch { message = error.localizedDescription }
+                from = 0; to = length; input = prepared
+                show(prepared)
+            } catch {
+                clean(url)
+                message = error.localizedDescription
+            }
         }
     }
 
