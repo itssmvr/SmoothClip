@@ -11,6 +11,7 @@ on:
 jobs:
   build-ffmpegkitnext:
     runs-on: macos-26
+    timeout-minutes: 180
     steps:
       - name: Checkout FFmpegKitNext
         uses: actions/checkout@v4
@@ -19,19 +20,60 @@ jobs:
           ref: v9.0.2
           path: ffmpeg-kit-next
 
+      - name: Capture runner diagnostics
+        if: always()
+        run: |
+          {
+            echo "=== UTC time ==="
+            date -u
+            echo "=== Runner ==="
+            uname -a
+            sw_vers || true
+            echo "=== Xcode ==="
+            xcodebuild -version || true
+            xcode-select -p || true
+            echo "=== Nix ==="
+            nix --version || true
+            echo "=== Disk ==="
+            df -h
+            echo "=== Git checkout ==="
+            git -C ffmpeg-kit-next rev-parse HEAD || true
+            git -C ffmpeg-kit-next describe --tags --always || true
+          } 2>&1 | tee runner-diagnostics.log
+
       - name: Install Nix
         uses: DeterminateSystems/nix-installer-action@main
 
+      - name: Record Nix diagnostics
+        if: always()
+        run: |
+          {
+            echo "=== Nix version ==="
+            nix --version || true
+            echo "=== Nix system ==="
+            nix eval --raw --impure --expr builtins.currentSystem || true
+            echo "=== Disk after Nix setup ==="
+            df -h
+          } 2>&1 | tee -a runner-diagnostics.log
+
       - name: Build iOS XCFrameworks and local Swift package
+        id: build
         working-directory: ffmpeg-kit-next
         run: |
-          ./nix-ios.sh -p xcode26 -x --spm
+          set -o pipefail
+          echo "Starting FFmpegKitNext iOS build at $(date -u)"
+          ./nix-ios.sh -p xcode26 -x --spm 2>&1 | tee ../ffmpegkitnext-build.log
           test -f prebuilt/bundle-apple-xcframework-ios-12.1/Package.swift
+          echo "Build and Package.swift verification succeeded."
 
-      - name: Upload generated package
+      - name: Upload build diagnostics and generated package
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: ffmpegkitnext-ios-xcframeworks
-          path: ffmpeg-kit-next/prebuilt/bundle-apple-xcframework-ios-12.1/
-          if-no-files-found: error
+          name: ffmpegkitnext-build-diagnostics
+          path: |
+            runner-diagnostics.log
+            ffmpegkitnext-build.log
+            ffmpeg-kit-next/prebuilt/bundle-apple-xcframework-ios-12.1/
+          if-no-files-found: warn
           retention-days: 14
