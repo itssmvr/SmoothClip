@@ -210,6 +210,9 @@ struct ContentView: View {
             do {
                 // MKV ko pehle FFmpegKitNext se MP4 banate hain, taaki preview aur
                 // existing VideoToolbox frame-interpolation pipeline dono use kar saken.
+                if url.pathExtension.lowercased() == "mkv" {
+                    message = "Preparing MKV for conversion..."
+                }
                 let prepared = try await FFmpegMedia.prepareForConversion(url)
                 preparedURL = prepared
                 if prepared != url { clean(url) }
