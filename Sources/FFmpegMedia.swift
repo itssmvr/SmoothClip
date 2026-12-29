@@ -11,10 +11,16 @@ enum FFmpegMedia {
             .appending(path: UUID().uuidString)
             .appendingPathExtension("mp4")
 
-        let arguments = [
+        func quoted(_ value: String) -> String {
+            "\"" + value
+                .replacingOccurrences(of: "\\", with: "\\\\")
+                .replacingOccurrences(of: "\"", with: "\\\"") + "\""
+        }
+
+        let command = [
             "-hide_banner",
             "-y",
-            "-i", source.path,
+            "-i", quoted(source.path),
             "-map", "0:v:0",
             "-map", "0:a:0?",
             "-sn",
@@ -26,12 +32,12 @@ enum FFmpegMedia {
             "-b:a", "192k",
             "-fps_mode", "passthrough",
             "-movflags", "+faststart",
-            output.path
-        ]
+            quoted(output.path)
+        ].joined(separator: " ")
 
         let session: FFmpegSession? = await withCheckedContinuation {
             (continuation: CheckedContinuation<FFmpegSession?, Never>) in
-            FFmpegKit.executeWithArgumentsAsync(arguments, withCompleteCallback: { completed in
+            FFmpegKit.executeAsync(command, withCompleteCallback: { completed in
                 continuation.resume(returning: completed)
             })
         }
