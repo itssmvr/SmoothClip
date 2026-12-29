@@ -206,10 +206,12 @@ struct ContentView: View {
     func open(_ url: URL) {
         Task {
             clean(input); clean(output); input = nil; output = nil; smooth = false; message = ""
+            var preparedURL: URL?
             do {
                 // MKV ko pehle FFmpegKitNext se MP4 banate hain, taaki preview aur
                 // existing VideoToolbox frame-interpolation pipeline dono use kar saken.
                 let prepared = try await FFmpegMedia.prepareForConversion(url)
+                preparedURL = prepared
                 if prepared != url { clean(url) }
 
                 let asset = AVURLAsset(url: prepared)
@@ -225,6 +227,7 @@ struct ContentView: View {
                 from = 0; to = length; input = prepared
                 show(prepared)
             } catch {
+                if let preparedURL, preparedURL != url { clean(preparedURL) }
                 clean(url)
                 message = error.localizedDescription
             }
