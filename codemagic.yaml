@@ -9,8 +9,7 @@ workflows:
       - xcodebuild -project SmoothClip.xcodeproj -scheme SmoothClip -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
       - mkdir Payload && cp -R build/Build/Products/Release-iphoneos/SmoothClip.app Payload/ && zip -qr SmoothClip.ipa Payload
     artifacts:
-      - SmoothClip.ipa
-
+      - SmoothClip.ip
     ffmpegkitnext-ios:
       name: FFmpegKitNext iOS XCFramework
       instance_type: mac_mini_m2
