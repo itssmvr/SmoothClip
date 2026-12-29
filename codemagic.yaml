@@ -8,17 +8,25 @@ workflows:
     scripts:
       - name: Install Nix
         script: |
-          set -e
+          set -euo pipefail
           curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
           if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
             source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
           fi
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          command -v nix
           nix --version
 
       - name: Build FFmpegKitNext iOS package
         script: |
-          set -e
+          set -euo pipefail
+          if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
+            source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          fi
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          echo "=== Verify Nix in this build step ==="
+          command -v nix
+          nix --version
           git clone --depth 1 --branch v9.0.2 https://github.com/arthenica/ffmpeg-kit-next.git
           cd ffmpeg-kit-next
           ./nix-ios.sh -p xcode26 -x --spm
@@ -27,18 +35,18 @@ workflows:
 
       - name: Generate Xcode project
         script: |
-          set -e
+          set -euo pipefail
           brew install xcodegen
           xcodegen
 
       - name: Build app
         script: |
-          set -e
+          set -euo pipefail
           xcodebuild -project SmoothClip.xcodeproj -scheme SmoothClip -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
 
       - name: Package IPA
         script: |
-          set -e
+          set -euo pipefail
           mkdir -p Payload
           cp -R build/Build/Products/Release-iphoneos/SmoothClip.app Payload/
           zip -qr SmoothClip.ipa Payload
@@ -54,19 +62,25 @@ workflows:
     scripts:
       - name: Install Nix
         script: |
-          set -e
+          set -euo pipefail
           curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
-
           if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
             source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
           fi
-
           export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          command -v nix
           nix --version
 
       - name: Build FFmpegKitNext v9.0.2
         script: |
-          set -e
+          set -euo pipefail
+          if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
+            source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          fi
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          echo "=== Verify Nix in this build step ==="
+          command -v nix
+          nix --version
           echo "=== Xcode version ==="
           xcodebuild -version
           git clone --depth 1 --branch v9.0.2 https://github.com/arthenica/ffmpeg-kit-next.git
