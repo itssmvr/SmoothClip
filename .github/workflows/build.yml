@@ -1,5 +1,5 @@
 name: Build IPA
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
 
 concurrency:
   group: smoothclip-build-${{ github.ref }}
