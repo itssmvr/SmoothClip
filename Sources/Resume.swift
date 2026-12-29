@@ -58,10 +58,10 @@ import UIKit
             let part = try await audio.load(.timeRange).intersection(wanted)
             try track.insertTimeRange(part, of: audio, at: .zero)
         }
-        let output = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mov")
+        let output = URL.temporaryDirectory.appending(path: UUID().uuidString + ".mp4")
         guard let export = AVAssetExportSession(asset: mix, presetName: AVAssetExportPresetPassthrough)
         else { throw Failure("Could not join video") }
-        try await export.export(to: output, as: .mov)
+        try await export.export(to: output, as: .mp4)
         return output
     }
 }

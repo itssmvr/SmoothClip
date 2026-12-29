@@ -1,12 +1,53 @@
 name: Build IPA
-on: [push, workflow_dispatch]
+on: [push, pull_request, workflow_dispatch]
+
+concurrency:
+  group: smoothclip-build-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-26
+    timeout-minutes: 360
     steps:
       - uses: actions/checkout@v4
-      - run: brew install xcodegen && xcodegen
-      - run: xcodebuild -project SmoothClip.xcodeproj -scheme SmoothClip -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
-      - run: mkdir Payload && cp -R build/Build/Products/Release-iphoneos/SmoothClip.app Payload/ && zip -qr SmoothClip.ipa Payload
+
+      - name: Install Nix
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
+          if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
+            source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          fi
+          echo "/nix/var/nix/profiles/default/bin" >> "$GITHUB_PATH"
+          nix --version
+
+      - name: Build FFmpegKitNext iOS package
+        shell: bash
+        run: |
+          set -euo pipefail
+          git clone --depth 1 --branch v9.0.2 https://github.com/arthenica/ffmpeg-kit-next.git
+          cd ffmpeg-kit-next
+          ./nix-ios.sh -p xcode26 -x --spm
+          test -f prebuilt/bundle-apple-xcframework-ios-12.1/Package.swift
+
+      - name: Generate Xcode project
+        run: |
+          brew install xcodegen
+          xcodegen
+
+      - name: Build iOS app
+        run: |
+          xcodebuild -project SmoothClip.xcodeproj -scheme SmoothClip -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
+
+      - name: Package IPA
+        run: |
+          mkdir -p Payload
+          cp -R build/Build/Products/Release-iphoneos/SmoothClip.app Payload/
+          zip -qr SmoothClip.ipa Payload
+
       - uses: actions/upload-artifact@v4
-        with: {name: SmoothClip, path: SmoothClip.ipa}
+        with:
+          name: SmoothClip
+          path: SmoothClip.ipa
