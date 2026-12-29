@@ -227,7 +227,7 @@ struct ContentView: View {
                 size = CGSize(width: abs(shown.width), height: abs(shown.height))
                 sourceFPS = Double(rate)
                 length = try await asset.load(.duration).seconds
-                from = 0; to = length; input = prepared
+                from = 0; to = length; input = prepared; message = ""
                 show(prepared)
             } catch {
                 if let preparedURL, preparedURL != url { clean(preparedURL) }
