@@ -12,7 +12,7 @@ enum FFmpegMedia {
         let remuxSession = await run([
             "-hide_banner", "-y",
             "-i", quoted(source.path),
-            "-map", "0:v:0",
+            "-map", "0:V:0",
             "-map", "0:a:0?",
             "-sn", "-dn",
             "-c:v", "copy",
@@ -31,7 +31,7 @@ enum FFmpegMedia {
         let transcodeSession = await run([
             "-hide_banner", "-y",
             "-i", quoted(source.path),
-            "-map", "0:v:0",
+            "-map", "0:V:0",
             "-map", "0:a:0?",
             "-sn", "-dn",
             "-c:v", "h264_videotoolbox",
