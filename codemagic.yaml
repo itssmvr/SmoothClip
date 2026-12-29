@@ -1,3 +1,4 @@
+
 workflows:
   ios:
     name: Build IPA
@@ -9,49 +10,49 @@ workflows:
       - xcodebuild -project SmoothClip.xcodeproj -scheme SmoothClip -configuration Release -sdk iphoneos -derivedDataPath build CODE_SIGNING_ALLOWED=NO build
       - mkdir Payload && cp -R build/Build/Products/Release-iphoneos/SmoothClip.app Payload/ && zip -qr SmoothClip.ipa Payload
     artifacts:
-      - SmoothClip.ip
-    ffmpegkitnext-ios:
-      name: FFmpegKitNext iOS XCFramework
-      instance_type: mac_mini_m2
-      max_build_duration: 120
+      - SmoothClip.ipa
 
-      environment:
-        xcode: latest
+  ffmpegkitnext-ios:
+    name: FFmpegKitNext iOS XCFramework
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: latest
+    scripts:
+      - name: Install Nix
+        script: |
+          set -e
+          curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
 
-      scripts:
-        - name: Build FFmpegKitNext v9.0.2
-          script: |
-            set -e
+          if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
+            source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
+          fi
 
-            echo "=== Xcode version ==="
-            xcodebuild -version
+          export PATH="/nix/var/nix/profiles/default/bin:$PATH"
+          nix --version
 
-            echo "=== Install Nix ==="
-            curl -fsSL https://install.determinate.systems/nix | sh -s -- install --no-confirm
+      - name: Build FFmpegKitNext v9.0.2
+        script: |
+          set -e
+          echo "=== Xcode version ==="
+          xcodebuild -version
 
-            if [ -f /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh ]; then
-              source /nix/var/nix/profiles/default/etc/profile.d/nix-daemon.sh
-            fi
+          echo "=== Clone source ==="
+          git clone --depth 1 --branch v9.0.2 https://github.com/arthenica/ffmpeg-kit-next.git
 
-            export PATH="/nix/var/nix/profiles/default/bin:$PATH"
-            nix --version
+          cd ffmpeg-kit-next
 
-            echo "=== Clone FFmpegKitNext ==="
-            git clone --depth 1 --branch v9.0.2 \
-              https://github.com/arthenica/ffmpeg-kit-next.git
+          echo "=== Build XCFramework and Swift Package ==="
+          ./nix-ios.sh -p xcode26 -x --spm
 
-            cd ffmpeg-kit-next
+          echo "=== Verify Package.swift ==="
+          test -f prebuilt/bundle-apple-xcframework-ios-12.1/Package.swift
 
-            echo "=== Start iOS XCFramework build ==="
-            ./nix-ios.sh -p xcode26 -x --spm
+          echo "=== Verify XCFramework outputs ==="
+          find prebuilt/bundle-apple-xcframework-ios-12.1 -name "*.xcframework" -maxdepth 2
 
-            echo "=== Verify generated package ==="
-            test -f prebuilt/bundle-apple-xcframework-ios-12.1/Package.swift
+          cd ..
+          zip -r ffmpegkitnext-ios-9.0.2.zip ffmpeg-kit-next/prebuilt/bundle-apple-xcframework-ios-12.1
 
-            echo "=== Package build output ==="
-            cd ..
-            zip -r ffmpegkitnext-ios-9.0.2.zip \
-              ffmpeg-kit-next/prebuilt/bundle-apple-xcframework-ios-12.1
-
-      artifacts:
-        - ffmpegkitnext-ios-9.0.2.zip
+    artifacts:
+      - ffmpegkitnext-ios-9.0.2.zip
